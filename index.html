@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lambert 轉移求解器 Lambert Solver — 地球–火星豬排圖</title>
+<style>
+:root{--bg:#070b16;--panel:#101830;--panel2:#0b1226;--ink:#e8ecf8;--mut:#9aa7c7;--acc:#ffb347;--acc2:#5ec8ff;--ok:#5ee0a0;--bad:#ff7a7a;--line:#26335e}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(1100px 600px at 80% -10%,#1b2a5e 0,var(--bg) 55%);color:var(--ink);font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;line-height:1.55}
+header{padding:22px 16px 6px;max-width:1180px;margin:auto}h1{margin:0;font-size:clamp(1.5rem,4.5vw,2.4rem)}h1 .en{color:var(--acc)}
+.sub{color:var(--mut);max-width:80ch}main{max-width:1180px;margin:auto;padding:12px 16px 30px;display:grid;gap:14px}
+.card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{margin:0 0 8px;font-size:1.1rem}.grid{display:grid;gap:14px}@media(min-width:900px){.grid{grid-template-columns:1fr 1fr}}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+label{font-size:.85rem;color:var(--mut);display:grid;gap:4px}input,select{background:#0a1024;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:1rem;width:100%}
+button{background:var(--acc);color:#231300;border:0;border-radius:9px;padding:10px 16px;font-weight:700;cursor:pointer;font-size:1rem}
+button.ghost{background:transparent;color:var(--acc2);border:1px solid var(--acc2)}
+canvas{width:100%;height:auto;display:block;background:#05080f;border:1px solid var(--line);border-radius:10px;touch-action:manipulation}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:10px}
+.stat{background:#0a1024;border:1px solid var(--line);border-radius:10px;padding:10px}.stat b{display:block;font-size:1.15rem;color:var(--acc2)}.stat span{color:var(--mut);font-size:.8rem}
+table{width:100%;border-collapse:collapse;font-size:.92rem}td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:.9em}.note{color:var(--mut);font-size:.88rem}.ok{color:var(--ok)}.bad{color:var(--bad)}
+footer{max-width:1180px;margin:auto;padding:0 16px 34px;color:var(--mut);font-size:.85rem}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:.85rem;color:var(--mut);margin-top:6px}
+</style>
+</head>
+<body>
+<header>
+<h1>🛰️ Lambert 轉移求解器 <span class="en">Lambert Solver</span></h1>
+<p class="sub">給定起點位置 <b>r₁</b>、終點位置 <b>r₂</b> 與飛行時間 Δt，Lambert 問題求出唯一（短弧／長弧）克卜勒轉移軌道。本頁以<b>通用變數（universal variables）+ Stumpff 函數</b>牛頓迭代求解，並掃描地球出發日 × 火星抵達日，繪出任務設計經典的 <b>Δv 豬排圖（porkchop plot）</b>與等高線。</p>
+</header>
+<main>
+<section class="card">
+<h2>① 地球 → 火星豬排圖（出發日 × 抵達日掃描）</h2>
+<div class="controls">
+<label>出發窗口中心（年）<input id="depYear" type="number" value="2026.8" step="0.1" min="2024" max="2040"></label>
+<label>出發窗口寬度（天）<input id="depSpan" type="number" value="400" step="20" min="60" max="900"></label>
+<label>飛行時間範圍（天）<input id="tofRange" type="text" value="120–420"></label>
+<label>掃描解析度
+<select id="res"><option value="41">41 × 41（快）</option><option value="61" selected>61 × 61</option><option value="91">91 × 91（細）</option></select></label>
+<label>轉移弧
+<select id="arc"><option value="prograde" selected>順行 prograde（Type I＋II，經典豬排圖）</option><option value="short">短弧 short-way（&lt;180°）</option><option value="long">長弧 long-way（&gt;180°）</option></select></label>
+</div>
+<p><button id="scanBtn">重新掃描豬排圖</button> <span id="scanInfo" class="note"></span></p>
+<canvas id="pork" width="900" height="560" aria-label="豬排圖"></canvas>
+<div class="legend"><span>顏色＝總 Δv ≈ √C₃（出發 v∞）＋ 抵達 v∞（km/s）</span><span>白線＝Δv 等高線（marching squares）</span><span>✦＝最佳窗口</span><span>點按任一格查看該轉移</span></div>
+<div class="stats" id="bestStats"></div>
+</section>
+
+<div class="grid">
+<section class="card">
+<h2>② 選定轉移軌道（日心黃道面投影）</h2>
+<canvas id="traj" width="640" height="560" aria-label="轉移軌道"></canvas>
+<div class="legend"><span style="color:#5ec8ff">— 地球軌道</span><span style="color:#ff8a5c">— 火星軌道</span><span style="color:#ffb347">— Lambert 轉移弧</span></div>
+<div id="selInfo"></div>
+</section>
+
+<section class="card">
+<h2>③ 通用 Lambert 求解器（任意 r₁, r₂, Δt）</h2>
+<p class="note">地心範例：LEO 圓軌道一點 → 120° 外、較高半徑的一點。改數字即重算，並以通用變數克卜勒傳播驗證終點誤差。</p>
+<div class="controls">
+<label>r₁ 半徑 (km)<input id="r1mag" type="number" value="7000" step="100"></label>
+<label>r₂ 半徑 (km)<input id="r2mag" type="number" value="14000" step="100"></label>
+<label>轉移角 Δν (°)<input id="dnu" type="number" value="120" step="5" min="10" max="350"></label>
+<label>飛行時間 (小時)<input id="tofH" type="number" value="3.5" step="0.1" min="0.2"></label>
+<label>中心天體 μ (km³/s²)<input id="muIn" type="number" value="398600.4418" step="any"></label>
+</div>
+<p><button id="solveBtn" class="ghost">求解並驗證</button></p>
+<div id="solveOut"></div>
+<h2 style="margin-top:18px">方法</h2>
+<p class="note">通用變數法（Bate–Mueller–White / Vallado）：以 ψ＝1/a 為未知數，Stumpff 函數 C(ψ), S(ψ) 統一橢圓／拋物線／雙曲線；牛頓迭代使飛行時間方程收斂後，由 Lagrange 係數 f, g, ġ 得 v₁, v₂。行星位置採 JPL 近似克卜勒根數（J2000 + 世紀變化率）解克卜勒方程——教學精度，非星曆表。豬排圖每格做一次完整 Lambert 求解（61×61＝3721 次）。</p>
+</section>
+</div>
+</main>
+<footer>
+<p><b>免責聲明 Disclaimer：</b>本網站為非營利教育用途。行星位置為近似克卜勒根數教學模型，忽略行星攝動、相對論與真實星曆誤差；Δv 為二體近似示意值，不可作為實際任務設計或航行依據。</p>
+</footer>
+<script>
+'use strict';
+var MU_SUN=1.32712440018e11, MU_EARTH=398600.4418, AU=149597870.7, DAY=86400;
+function stumpff(z){
+  if(z>1e-6){var s=Math.sqrt(z);return{C:(1-Math.cos(s))/z,S:(s-Math.sin(s))/(s*z)};}
+  if(z<-1e-6){var s2=Math.sqrt(-z);return{C:(Math.cosh(s2)-1)/(-z),S:(Math.sinh(s2)-s2)/(s2*(-z))};}
+  return{C:0.5-z/24+z*z/720,S:1/6-z/120+z*z/5040};
+}
+function vnorm(a){return Math.hypot(a[0],a[1],a[2]);}
+function vdot(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
+function vcross(a,b){return[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];}
+/* Universal-variable Lambert solver. r1,r2 in km, tof in s, mu km^3/s^2.
+   longWay=false: transfer angle <180deg in direction of cross(r1,r2) normal sign convention below. */
+function lambert(r1,r2,tof,mu,longWay){
+  var R1=vnorm(r1),R2=vnorm(r2);
+  var cosD=Math.max(-1,Math.min(1,vdot(r1,r2)/(R1*R2)));
+  var cross=vcross(r1,r2);
+  // transfer angle: short way uses cross direction; long way flips
+  var sinD=Math.sqrt(Math.max(0,1-cosD*cosD));
+  if(longWay==='prograde'){ if(cross[2]<0)sinD=-sinD; } // prograde transfer angle 0..360 (Type I + II)
+  else if(longWay)sinD=-sinD;
+  var A=sinD*Math.sqrt(R1*R2/(1-cosD));
+  if(Math.abs(A)<1e-9)return{ok:false,error:'A≈0（轉移角接近 0° 或 180°，退化）'};
+  var z=0,ratio=1,iter=0,y=0,x=0,cs;
+  function tofOf(z){
+    cs=stumpff(z);
+    y=R1+R2+A*(z*cs.S-1)/Math.sqrt(cs.C);
+    if(y<0)return null;
+    x=Math.sqrt(y/cs.C);
+    return (x*x*x*cs.S+A*Math.sqrt(y))/Math.sqrt(mu);
+  }
+  var t=tofOf(z);
+  if(t===null)return{ok:false,error:'初始 y<0'};
+  while(Math.abs(t-tof)>1e-6*Math.max(1,tof)&&iter<100){
+    var dz=1e-5*(1+Math.abs(z));
+    var tp=tofOf(z+dz);
+    if(tp===null){z-=dz*10;iter++;continue;}
+    var dtdz=(tp-t)/dz;
+    if(Math.abs(dtdz)<1e-14)break;
+    var step=(tof-t)/dtdz;
+    // damp wild steps
+    if(step>50)step=50; if(step<-50)step=-50;
+    z+=step; iter++;
+    t=tofOf(z);
+    if(t===null){z-=step/2;t=tofOf(z);if(t===null)return{ok:false,error:'y<0 迭代發散'};}
+  }
+  cs=stumpff(z); y=R1+R2+A*(z*cs.S-1)/Math.sqrt(cs.C);
+  var f=1-y/R1, g=A*Math.sqrt(y/mu), gdot=1-y/R2;
+  if(Math.abs(g)<1e-12)return{ok:false,error:'g≈0'};
+  var v1=[(r2[0]-f*r1[0])/g,(r2[1]-f*r1[1])/g,(r2[2]-f*r1[2])/g];
+  var v2=[(gdot*r2[0]-r1[0])/g,(gdot*r2[1]-r1[1])/g,(gdot*r2[2]-r1[2])/g];
+  var energy=vnorm(v1)*vnorm(v1)/2-mu/R1; var a=Math.abs(energy)>1e-12?-mu/(2*energy):Infinity;
+  return{ok:true,v1:v1,v2:v2,a:a,z:z,f:f,g:g,gdot:gdot,iterations:iter,tofComputed:t,
+    transferAngleDeg:Math.acos(cosD)*180/Math.PI*(longWay?-1:1)};
+}
+/* Universal-variable Kepler propagation */
+function propagate(r0,v0,dt,mu){
+  var R0=vnorm(r0),V0=vnorm(v0),rv=vdot(r0,v0);
+  var alpha=2/R0-V0*V0/mu; // 1/a
+  var sqrtMu=Math.sqrt(mu);
+  var chi=sqrtMu*Math.abs(alpha)*dt;
+  if(!isFinite(chi)||chi===0)chi=sqrtMu*dt/R0;
+  for(var it=0;it<80;it++){
+    var z=alpha*chi*chi,cs=stumpff(z);
+    var F=(rv/sqrtMu)*chi*chi*cs.C+(1-alpha*R0)*chi*chi*chi*cs.S+R0*chi-sqrtMu*dt;
+    var dF=(rv/sqrtMu)*chi*(1-alpha*chi*chi*cs.S)+(1-alpha*R0)*chi*chi*cs.C+R0;
+    var dchi=-F/dF; chi+=dchi;
+    if(Math.abs(dchi)<1e-10)break;
+  }
+  var z2=alpha*chi*chi,cs2=stumpff(z2);
+  var f=1-chi*chi/R0*cs2.C, g=dt-chi*chi*chi*cs2.S/sqrtMu;
+  var r=[f*r0[0]+g*v0[0],f*r0[1]+g*v0[1],f*r0[2]+g*v0[2]];
+  var R=vnorm(r);
+  var gdot=1-chi*chi/R*cs2.C, fdot=sqrtMu/(R*R0)*chi*(z2*cs2.S-1);
+  var v=[fdot*r0[0]+gdot*v0[0],fdot*r0[1]+gdot*v0[1],fdot*r0[2]+gdot*v0[2]];
+  return{r:r,v:v,f:f,g:g,fdot:fdot,gdot:gdot};
+}
+/* JPL approximate Keplerian elements (a[AU],e,I[deg],L[deg],long.peri[deg],long.node[deg]) + rates/century */
+var ELEMENTS={
+ earth:{a:1.00000261,e:0.01671123,I:-0.00001531,L:100.46457166,lp:102.93768193,ln:0,
+        da:0.00000562,de:-0.00004392,dI:-0.01294668,dL:35999.37244981,dlp:0.32327364,dln:0},
+ mars:{a:1.52371034,e:0.09339410,I:1.84969142,L:-4.55343205,lp:-23.94362959,ln:49.55953891,
+        da:0.00001847,de:0.00007882,dI:-0.00813131,dL:19140.30268499,dlp:0.44441088,dln:-0.29257343}
+};
+function keplerE(M,e){var E=M+e*Math.sin(M);for(var i=0;i<50;i++){var d=(E-e*Math.sin(E)-M)/(1-e*Math.cos(E));E-=d;if(Math.abs(d)<1e-13)break;}return E;}
+function planetState(name,jd){
+  var el=ELEMENTS[name],T=(jd-2451545.0)/36525;
+  var a=(el.a+el.da*T)*AU,e=el.e+el.de*T,I=(el.I+el.dI*T)*Math.PI/180;
+  var L=(el.L+el.dL*T)*Math.PI/180,lp=(el.lp+el.dlp*T)*Math.PI/180,ln=(el.ln+el.dln*T)*Math.PI/180;
+  var w=lp-ln,M=L-lp;
+  M=Math.atan2(Math.sin(M),Math.cos(M));
+  var E=keplerE(M,e);
+  var xp=a*(Math.cos(E)-e),yp=a*Math.sqrt(1-e*e)*Math.sin(E);
+  var cw=Math.cos(w),sw=Math.sin(w),cO=Math.cos(ln),sO=Math.sin(ln),ci=Math.cos(I),si=Math.sin(I);
+  var r=[(cw*cO-sw*sO*ci)*xp+(-sw*cO-cw*sO*ci)*yp,
+         (cw*sO+sw*cO*ci)*xp+(-sw*sO+cw*cO*ci)*yp,
+         (sw*si)*xp+(cw*si)*yp];
+  // analytic perifocal velocity rotated to ecliptic
+  var nu=Math.atan2(Math.sqrt(1-e*e)*Math.sin(E),Math.cos(E)-e);
+  var p=a*(1-e*e),rMag=vnorm(r),hMag=Math.sqrt(MU_SUN*p);
+  var vxp=-MU_SUN/hMag*Math.sin(nu),vyp=MU_SUN/hMag*(e+Math.cos(nu));
+  var v=[(cw*cO-sw*sO*ci)*vxp+(-sw*cO-cw*sO*ci)*vyp,
+         (cw*sO+sw*cO*ci)*vxp+(-sw*sO+cw*cO*ci)*vyp,
+         (sw*si)*vxp+(cw*si)*vyp];
+  return{r:r,v:v,a:a,e:e};
+}
+function planetPosOnly(name,jd){
+  var el=ELEMENTS[name],T=(jd-2451545.0)/36525;
+  var a=(el.a+el.da*T)*AU,e=el.e+el.de*T,I=(el.I+el.dI*T)*Math.PI/180;
+  var L=(el.L+el.dL*T)*Math.PI/180,lp=(el.lp+el.dlp*T)*Math.PI/180,ln=(el.ln+el.dln*T)*Math.PI/180;
+  var w=lp-ln,M=L-lp;M=Math.atan2(Math.sin(M),Math.cos(M));
+  var E=keplerE(M,e),xp=a*(Math.cos(E)-e),yp=a*Math.sqrt(1-e*e)*Math.sin(E);
+  var cw=Math.cos(w),sw=Math.sin(w),cO=Math.cos(ln),sO=Math.sin(ln),ci=Math.cos(I),si=Math.sin(I);
+  return[(cw*cO-sw*sO*ci)*xp+(-sw*cO-cw*sO*ci)*yp,(cw*sO+sw*cO*ci)*xp+(-sw*sO+cw*cO*ci)*yp,(sw*si)*xp+(cw*si)*yp];
+}
+function jdFromDate(y,m,d){return Date.UTC(y,m-1,d)/86400000+2440587.5;}
+function dateStr(jd){var d=new Date((jd-2440587.5)*86400000);return d.toISOString().slice(0,10);}
+/* Porkchop scan: departure JD range x TOF range. Returns grid of total dv. */
+function porkchop(depStartJD,depSpanDays,tofMin,tofMax,n,longWay){
+  var grid=[],best=null;
+  for(var j=0;j<n;j++){
+    var tof=tofMin+(tofMax-tofMin)*j/(n-1),row=[];
+    for(var i=0;i<n;i++){
+      var dep=depStartJD+depSpanDays*i/(n-1),arr=dep+tof;
+      var E=planetState('earth',dep),M=planetState('mars',arr);
+      var sol=lambert(E.r,M.r,tof*DAY,MU_SUN,longWay);
+      var dv=Infinity,c3=Infinity,vinfArr=Infinity,vinfDep=Infinity;
+      if(sol.ok){
+        vinfDep=vnorm([sol.v1[0]-E.v[0],sol.v1[1]-E.v[1],sol.v1[2]-E.v[2]]);
+        vinfArr=vnorm([sol.v2[0]-M.v[0],sol.v2[1]-M.v[1],sol.v2[2]-M.v[2]]);
+        c3=vinfDep*vinfDep;dv=vinfDep+vinfArr;
+      }
+      var cell={depJD:dep,arrJD:arr,tofDays:tof,dv:dv,c3:c3,vinfDep:vinfDep,vinfArr:vinfArr,sol:sol.ok?sol:null};
+      row.push(cell);
+      if(dv<Infinity&&(!best||dv<best.dv))best=cell;
+    }
+    grid.push(row);
+  }
+  return{grid:grid,best:best,n:n,depStartJD:depStartJD,depSpanDays:depSpanDays,tofMin:tofMin,tofMax:tofMax};
+}
+/* marching squares contour segments for level L on grid values val[j][i] */
+function contourSegments(vals,level){
+  var segs=[],ny=vals.length,nx=vals[0].length;
+  function interp(p,q,vp,vq){var t=(level-vp)/(vq-vp);return[p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t];}
+  for(var j=0;j<ny-1;j++)for(var i=0;i<nx-1;i++){
+    var v=[vals[j][i],vals[j][i+1],vals[j+1][i+1],vals[j+1][i]];
+    if(v.some(function(x){return!isFinite(x);}))continue;
+    var p=[[i,j],[i+1,j],[i+1,j+1],[i,j+1]],idx=0;
+    for(var k=0;k<4;k++)if(v[k]<level)idx|=1<<k;
+    if(idx===0||idx===15)continue;
+    var e=[interp(p[0],p[1],v[0],v[1]),interp(p[1],p[2],v[1],v[2]),interp(p[3],p[2],v[3],v[2]),interp(p[0],p[3],v[0],v[3])];
+    var table={1:[[3,0]],2:[[0,1]],3:[[3,1]],4:[[1,2]],5:[[3,0],[1,2]],6:[[0,2]],7:[[3,2]],
+               8:[[2,3]],9:[[0,2]],10:[[0,1],[2,3]],11:[[1,2]],12:[[1,3]],13:[[0,1]],14:[[3,0]]};
+    (table[idx]||[]).forEach(function(s){segs.push([e[s[0]],e[s[1]]]);});
+  }
+  return segs;
+}
+var state={scan:null,selected:null};
+function ctx(id){var c=document.getElementById(id);return c&&c.getContext?c.getContext('2d'):null;}
+function fmt(x,d){return isFinite(x)?x.toFixed(d===undefined?2:d):'—';}
+function colorFor(dv){
+  var t=Math.max(0,Math.min(1,(dv-5)/9)); // 5..14 km/s
+  var stops=[[20,40,120],[0,150,200],[40,200,120],[250,210,60],[240,90,40],[160,20,60]];
+  var x=t*(stops.length-1),i=Math.min(stops.length-2,Math.floor(x)),f=x-i;
+  var c=stops[i].map(function(v,k){return Math.round(v+(stops[i+1][k]-v)*f);});
+  return 'rgb('+c.join(',')+')';
+}
+function drawPork(){
+  var c=ctx('pork'),sc=state.scan;if(!c||!sc)return;
+  var W=900,H=560,padL=74,padB=52,padT=16,padR=16,pw=W-padL-padR,ph=H-padT-padB,n=sc.n;
+  c.clearRect(0,0,W,H);
+  var cw=pw/(n-1),ch=ph/(n-1);
+  for(var j=0;j<n;j++)for(var i=0;i<n;i++){
+    var cell=sc.grid[j][i];
+    c.fillStyle=isFinite(cell.dv)?colorFor(cell.dv):'#1a1a26';
+    c.fillRect(padL+i*cw-cw/2,padT+ph-j*ch-ch/2,cw+1,ch+1);
+  }
+  // contours
+  var vals=sc.grid.map(function(r){return r.map(function(x){return x.dv;});});
+  c.strokeStyle='rgba(255,255,255,.75)';c.lineWidth=1;c.font='11px system-ui';c.fillStyle='#fff';
+  [6,7,8,9,11,13].forEach(function(L){
+    var segs=contourSegments(vals,L);
+    c.beginPath();
+    segs.forEach(function(s){
+      c.moveTo(padL+s[0][0]*cw,padT+ph-s[0][1]*ch);
+      c.lineTo(padL+s[1][0]*cw,padT+ph-s[1][1]*ch);
+    });
+    c.stroke();
+    if(segs.length)c.fillText(L+'',padL+segs[0][0][0]*cw+2,padT+ph-segs[0][0][1]*ch-2);
+  });
+  // axes
+  c.fillStyle='#9aa7c7';c.strokeStyle='#26335e';c.strokeRect(padL,padT,pw,ph);
+  for(var k=0;k<=4;k++){
+    var dep=sc.depStartJD+sc.depSpanDays*k/4;
+    c.fillText(dateStr(dep),padL+pw*k/4-26,H-30);
+    var tof=sc.tofMin+(sc.tofMax-sc.tofMin)*k/4;
+    c.fillText(Math.round(tof)+' 天',18,padT+ph-ph*k/4+4);
+  }
+  c.fillText('出發日期 →',padL+pw/2-30,H-10);
+  c.save();c.translate(14,padT+ph/2);c.rotate(-Math.PI/2);c.fillText('飛行時間 TOF',-34,0);c.restore();
+  function mark(cell,ch2,col){
+    if(!cell)return;
+    var i=(cell.depJD-sc.depStartJD)/sc.depSpanDays*(n-1),j=(cell.tofDays-sc.tofMin)/(sc.tofMax-sc.tofMin)*(n-1);
+    c.fillStyle=col;c.font='20px system-ui';c.fillText(ch2,padL+i*cw-8,padT+ph-j*ch+7);
+  }
+  mark(sc.best,'✦','#fff');mark(state.selected,'◎','#000');
+}
+function drawTraj(cell){
+  var c=ctx('traj');if(!c||!cell||!cell.sol)return;
+  var W=640,H=560,cx=W/2,cy=H/2,scale=250/(1.7*AU);
+  c.clearRect(0,0,W,H);
+  function orbit(name,col){
+    c.strokeStyle=col;c.lineWidth=1.4;c.beginPath();
+    for(var k=0;k<=180;k++){var p=planetPosOnly(name,cell.depJD+k*4);
+      var x=cx+p[0]*scale,y=cy-p[1]*scale;k?c.lineTo(x,y):c.moveTo(x,y);}
+    c.stroke();
+  }
+  orbit('earth','#5ec8ff');orbit('mars','#ff8a5c');
+  var E=planetState('earth',cell.depJD);
+  c.strokeStyle='#ffb347';c.lineWidth=2.4;c.beginPath();
+  for(var k=0;k<=120;k++){
+    var st=propagate(E.r,cell.sol.v1,cell.tofDays*DAY*k/120,MU_SUN);
+    var x=cx+st.r[0]*scale,y=cy-st.r[1]*scale;k?c.lineTo(x,y):c.moveTo(x,y);
+  }
+  c.stroke();
+  function dot(p,col,label){c.fillStyle=col;c.beginPath();c.arc(cx+p[0]*scale,cy-p[1]*scale,5,0,7);c.fill();
+    c.fillStyle='#e8ecf8';c.font='13px system-ui';c.fillText(label,cx+p[0]*scale+8,cy-p[1]*scale-6);}
+  var M=planetState('mars',cell.arrJD);
+  dot([0,0,0],'#ffd94d','太陽');dot(E.r,'#5ec8ff','地球（出發）');dot(M.r,'#ff8a5c','火星（抵達）');
+}
+function showCell(cell,label){
+  state.selected=cell;
+  var el=document.getElementById('selInfo');
+  if(el)el.innerHTML='<table>'+
+    '<tr><th>'+label+'</th><td>'+dateStr(cell.depJD)+' 出發 → '+dateStr(cell.arrJD)+' 抵達</td></tr>'+
+    '<tr><th>飛行時間</th><td>'+fmt(cell.tofDays,0)+' 天</td></tr>'+
+    '<tr><th>出發 C₃</th><td>'+fmt(cell.c3,2)+' km²/s²（v∞ = '+fmt(cell.vinfDep,2)+' km/s）</td></tr>'+
+    '<tr><th>抵達 v∞</th><td>'+fmt(cell.vinfArr,2)+' km/s</td></tr>'+
+    '<tr><th>總 Δv（近似）</th><td><b>'+fmt(cell.dv,2)+' km/s</b></td></tr>'+
+    (cell.sol?'<tr><th>轉移軌道半長軸</th><td>'+fmt(cell.sol.a/AU,3)+' AU，轉移角 '+fmt(Math.abs(cell.sol.transferAngleDeg),1)+'°</td></tr>':'')+
+    '</table>';
+  drawPork();drawTraj(cell);
+}
+function runScan(){
+  var year=parseFloat(document.getElementById('depYear').value)||2026;
+  var span=parseFloat(document.getElementById('depSpan').value)||400;
+  var n=parseInt(document.getElementById('res').value,10)||61;
+  var arcV=document.getElementById('arc').value;var longWay=arcV==='prograde'?'prograde':arcV==='long';
+  var parts=document.getElementById('tofRange').value.split(/[–\-~]/).map(Number);
+  var tofMin=parts[0]>0?parts[0]:120,tofMax=parts[1]>tofMin?parts[1]:420;
+  var start=jdFromDate(Math.floor(year),1,1)+(year-Math.floor(year))*365.25-span/2;
+  var t0=Date.now();
+  state.scan=porkchop(start,span,tofMin,tofMax,n,longWay);
+  var b=state.scan.best;
+  document.getElementById('scanInfo').textContent=n+'×'+n+'＝'+(n*n)+' 次 Lambert 求解，耗時 '+(Date.now()-t0)+' ms';
+  document.getElementById('bestStats').innerHTML=
+    '<div class="stat"><b>'+dateStr(b.depJD)+'</b><span>最佳出發日</span></div>'+
+    '<div class="stat"><b>'+dateStr(b.arrJD)+'</b><span>抵達日（'+fmt(b.tofDays,0)+' 天）</span></div>'+
+    '<div class="stat"><b>'+fmt(b.c3,1)+' km²/s²</b><span>最小區 C₃</span></div>'+
+    '<div class="stat"><b>'+fmt(b.dv,2)+' km/s</b><span>總 Δv ≈ v∞出發＋v∞抵達</span></div>';
+  showCell(b,'最佳窗口');
+}
+function runSolve(){
+  var R1=parseFloat(document.getElementById('r1mag').value),R2=parseFloat(document.getElementById('r2mag').value);
+  var dnu=parseFloat(document.getElementById('dnu').value)*Math.PI/180;
+  var tof=parseFloat(document.getElementById('tofH').value)*3600;
+  var mu=parseFloat(document.getElementById('muIn').value);
+  var r1=[R1,0,0],r2=[R2*Math.cos(dnu),R2*Math.sin(dnu),0];
+  var sol=lambert(r1,r2,tof,mu,false);
+  var out=document.getElementById('solveOut');
+  if(!sol.ok){out.innerHTML='<p class="bad">求解失敗：'+sol.error+'</p>';return;}
+  var end=propagate(r1,sol.v1,tof,mu);
+  var err=vnorm([end.r[0]-r2[0],end.r[1]-r2[1],end.r[2]-r2[2]]);
+  var energy=vnorm(sol.v1)**2/2-mu/R1;
+  out.innerHTML='<table>'+
+   '<tr><th>v₁ (km/s)</th><td class="mono">['+sol.v1.map(function(x){return fmt(x,4);}).join(', ')+']，|v₁|='+fmt(vnorm(sol.v1),4)+'</td></tr>'+
+   '<tr><th>v₂ (km/s)</th><td class="mono">['+sol.v2.map(function(x){return fmt(x,4);}).join(', ')+']，|v₂|='+fmt(vnorm(sol.v2),4)+'</td></tr>'+
+   '<tr><th>半長軸 a</th><td>'+(isFinite(sol.a)?fmt(sol.a,1)+' km':'∞（拋物線）')+'，比能量 '+fmt(energy,3)+' km²/s²</td></tr>'+
+   '<tr><th>牛頓迭代</th><td>'+sol.iterations+' 次，TOF 殘差 '+Math.abs(sol.tofComputed-tof).toExponential(2)+' s</td></tr>'+
+   '<tr><th>傳播驗證</th><td class="'+(err<1?'ok':'bad')+'">以 v₁ 傳播 Δt 後距 r₂ = '+err.toExponential(2)+' km</td></tr></table>';
+  state.custom=sol;
+}
+function init(){
+  var sb=document.getElementById('scanBtn');if(sb)sb.addEventListener('click',runScan);
+  var vb=document.getElementById('solveBtn');if(vb)vb.addEventListener('click',runSolve);
+  var pc=document.getElementById('pork');
+  if(pc)pc.addEventListener('click',function(ev){
+    var sc=state.scan;if(!sc)return;
+    var rect=pc.getBoundingClientRect();
+    var x=(ev.clientX-rect.left)/rect.width*900,y=(ev.clientY-rect.top)/rect.height*560;
+    var padL=74,padB=52,padT=16,padR=16,pw=900-padL-padR,ph=560-padT-padB;
+    var i=Math.round((x-padL)/pw*(sc.n-1)),j=Math.round((padT+ph-y)/ph*(sc.n-1));
+    i=Math.max(0,Math.min(sc.n-1,i));j=Math.max(0,Math.min(sc.n-1,j));
+    showCell(sc.grid[j][i],'選定轉移');
+  });
+  runScan();runSolve();
+}
+window.__app={lambert:lambert,propagate:propagate,stumpff:stumpff,planetState:planetState,
+  planetPosOnly:planetPosOnly,porkchop:porkchop,contourSegments:contourSegments,
+  jdFromDate:jdFromDate,dateStr:dateStr,state:state,MU_SUN:MU_SUN,MU_EARTH:MU_EARTH,AU:AU};
+init();
+</script>
+</body>
+</html>
